@@ -1,0 +1,52 @@
+name: Sync LibreTV sources
+
+on:
+  schedule:
+    # 每 6 小时同步一次（ziyuanzhan 自身也是每 6 小时更新监测数据）
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: libretv-sync
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Generate LibreTV subscription
+        run: python convert.py > sources.json
+
+      - name: Validate output
+        run: |
+          python - <<'PY'
+          import json
+          d = json.load(open('sources.json', encoding='utf-8'))
+          assert d.get('sources'), 'no sources generated'
+          print(f"OK: {len(d['sources'])} sources, upstream {d.get('upstreamTimestamp')}")
+          PY
+
+      - name: Commit if changed
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add sources.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: sync sources $(date -u +%Y-%m-%dT%H%M)"
+            git push
+          else
+            echo "No changes, skip commit"
+          fi
+
+      - name: Purge jsDelivr cache
+        run: |
+          curl -fsS "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}@main/sources.json" || true
